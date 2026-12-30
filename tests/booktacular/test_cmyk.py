@@ -58,6 +58,25 @@ def test_rotated_opaque_rgba_tiff(tmp_path, profile):
         assert sum(result.getpixel((19, 0))) > sum(result.getpixel((0, 0)))
 
 
+@pytest.mark.parametrize("suffix, unit, native_dpi, expected", [
+    ("jpg", 2, None, (150, 300)),
+    ("png", 3, None, (381, 762)),
+    ("jpg", 2, (200, 100), (100, 200)),
+])
+def test_rotated_resolution(tmp_path, profile, suffix, unit, native_dpi, expected):
+    source = tmp_path / ("page." + suffix)
+    exif = Image.Exif()
+    exif[274] = 6
+    exif[282], exif[283], exif[296] = 300, 150, unit
+    options = {"dpi": native_dpi} if native_dpi else {}
+    Image.new("RGB", (12, 8)).save(source, exif=exif, **options)
+    assert main(["--profile", str(profile), "--output-dir", str(tmp_path),
+                 str(source)]) == 0
+    with Image.open(tmp_path / "page.tif") as result:
+        assert result.size == (8, 12)
+        assert result.info["dpi"] == pytest.approx(expected)
+
+
 def test_batch_skips_existing_and_transparent_files(tmp_path, profile, capsys):
     taken = tmp_path / "cover.tif"
     taken.write_bytes(b"existing")

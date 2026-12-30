@@ -3,6 +3,7 @@
 import argparse
 from functools import lru_cache
 from io import BytesIO
+from math import isfinite
 from pathlib import Path
 import sys
 
@@ -10,6 +11,28 @@ try:
     from PIL import Image, ImageCms, ImageOps, features
 except ImportError:
     ImageCms = None
+
+
+def _image_dpi(image):
+    """Prefer physical JFIF or native resolution over EXIF metadata."""
+    if image.format == "JPEG":
+        # Without JFIF units, Pillow can report EXIF XResolution for both axes.
+        unit = image.info.get("jfif_unit")
+        density = image.info.get("jfif_density")
+        if unit in (1, 2) and density and min(density) > 0:
+            return tuple(d * (2.54 if unit == 2 else 1) for d in density)
+    elif image.info.get("dpi"):
+        return image.info["dpi"]
+
+    exif = image.getexif()
+    unit = exif.get(296)  # ResolutionUnit: inches or centimeters
+    if unit in (2, 3):
+        try:
+            dpi = tuple(float(exif[tag]) * (2.54 if unit == 3 else 1) for tag in (282, 283))
+        except (KeyError, TypeError, ValueError, ZeroDivisionError):
+            return None
+        if all(isfinite(d) and d > 0 for d in dpi):
+            return dpi
 
 
 def convert_image(source, output, transform_for, profile_bytes):
@@ -20,7 +43,7 @@ def convert_image(source, output, transform_for, profile_bytes):
             raise ValueError("expected a single image")
         if image.mode not in ("RGB", "RGBA"):
             raise ValueError("expected RGB input, got " + image.mode)
-        dpi = image.info.get("dpi")
+        dpi = _image_dpi(image)
         if dpi and image.getexif().get(274) in (5, 6, 7, 8):
             dpi = dpi[::-1]  # Transposing the image exchanges its axes.
         ImageOps.exif_transpose(image, in_place=True)
